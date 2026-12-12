@@ -1585,6 +1585,11 @@ class PrestashopClient:
             resource_id=prestashop_id,
             data=ElementTree.tostring(root, encoding="unicode"),
         )
+        # The PUT may have changed this combination's ean13/attribute set, so any
+        # cached summaries for the product are stale. Without dropping the cache,
+        # a second repair in the same batch could match this combination by its
+        # old attributes and overwrite it (prestashop_id is unique on our side).
+        self._combinations_cache.pop(product_ps_id, None)
         return prestashop_id
 
     def _find_relink_candidate(

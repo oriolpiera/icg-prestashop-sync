@@ -187,3 +187,45 @@ class TestUpsertCombinationStaleMapping:
         result = client.upsert_combination(1503, "", [40, 50], prestashop_id=23619)
 
         assert result == 66
+
+    def test_two_repairs_with_same_client_do_not_overwrite_first_one(self, settings):
+        self._settings(settings)
+        handlers = [
+            # Repair A: stale 111 -> relink to combination 88 by ean13, then PUT.
+            ("GET", "/api/combinations/111", _combination_xml(111, 9797, default_on="1")),
+            (
+                "GET",
+                "/api/combinations?display=full",
+                _combination_list_xml(
+                    [
+                        {
+                            "id": 88,
+                            "id_product": 1792,
+                            "attribute_value_ids": [11],
+                            "ean13": "EAN-A",
+                        }
+                    ]
+                ),
+            ),
+            ("GET", "/api/combinations/88", _combination_xml(88, 1792, ean13="EAN-A")),
+            ("PUT", "/api/combinations/88", ""),
+            # Repair B: stale 222 would match 88 by attributes through a stale
+            # cache; since the PUT dropped it, the list is refetched (empty for
+            # B's attributes) and a fresh combination is created instead.
+            ("GET", "/api/combinations/222", _combination_xml(222, 9798, default_on="1")),
+            ("GET", "/api/combinations?display=full", _combination_list_xml([])),
+            ("GET", "/api/combinations?schema=blank", BLANK_XML),
+            ("POST", "/api/combinations", _combination_xml(164999, 1792, ean13="EAN-B")),
+        ]
+        client = _client(handlers)
+
+        result_a = client.upsert_combination(1792, "EAN-A", [11], prestashop_id=111)
+        result_b = client.upsert_combination(1792, "EAN-B", [11], prestashop_id=222)
+
+        assert result_a == 88
+        assert result_b == 164999
+        puts = [
+            call.args[1] for call in client.session.request.call_args_list if call.args[0] == "PUT"
+        ]
+        assert len(puts) == 1
+        assert puts[0].endswith("/api/combinations/88")
