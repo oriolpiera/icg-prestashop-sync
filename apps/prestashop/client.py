@@ -1548,6 +1548,30 @@ class PrestashopClient:
             return int(comb_id)
 
         root = self.get_combination_xml(prestashop_id)
+        remote_product_id = (root.findtext("./combination/id_product") or "").strip()
+        if remote_product_id and remote_product_id != str(product_ps_id):
+            # Stale mapping: the remote combination belongs to a different product.
+            # PUTting it would move the combination across products, which either
+            # fails on the product_default unique index (MySQL 1062 duplicate
+            # entry for key 'product_default') or silently steals the combination
+            # from its real owner. Resolve the right combination on the target
+            # product instead: relink by ean13/attribute set, else create one.
+            relinked_id = self._find_relink_candidate(
+                product_ps_id,
+                ean13,
+                attribute_value_ps_ids,
+            )
+            if relinked_id is None:
+                return self.upsert_combination(
+                    product_ps_id,
+                    ean13,
+                    attribute_value_ps_ids,
+                    prestashop_id=None,
+                    price=price,
+                )
+            root = self.get_combination_xml(relinked_id)
+            prestashop_id = relinked_id
+
         self._populate_combination_xml(
             root,
             product_ps_id=product_ps_id,
@@ -1561,7 +1585,28 @@ class PrestashopClient:
             resource_id=prestashop_id,
             data=ElementTree.tostring(root, encoding="unicode"),
         )
+        # The PUT may have changed this combination's ean13/attribute set, so any
+        # cached summaries for the product are stale. Without dropping the cache,
+        # a second repair in the same batch could match this combination by its
+        # old attributes and overwrite it (prestashop_id is unique on our side).
+        self._combinations_cache.pop(product_ps_id, None)
         return prestashop_id
+
+    def _find_relink_candidate(
+        self,
+        product_ps_id: int,
+        ean13: str,
+        attribute_value_ps_ids: list[int],
+    ) -> int | None:
+        target_ids = set(attribute_value_ps_ids)
+        target_ean = ean13.strip()
+        attribute_match: int | None = None
+        for existing in self.list_combinations_for_product(product_ps_id):
+            if target_ean and existing.ean13 == target_ean:
+                return existing.combination_id
+            if attribute_match is None and set(existing.attribute_value_ids) == target_ids:
+                attribute_match = existing.combination_id
+        return attribute_match
 
     def delete_combination(self, prestashop_id: int) -> None:
         self._request("DELETE", "combinations", resource_id=prestashop_id)
@@ -1585,6 +1630,11 @@ class PrestashopClient:
         self._set_text(comb_node, "ean13", ean13)
         self._set_text(comb_node, "price", price)
         self._set_text(comb_node, "minimal_quantity", "1")
+        # The sync never owns the default-combination flag. Echoing default_on=1
+        # back on a PUT collides with the product_default unique index when the
+        # product already has another default combination (MySQL 1062), and
+        # would otherwise let a sync silently reassign which variant is default.
+        self._set_text(comb_node, "default_on", "")
 
         associations = comb_node.find("./associations")
         if associations is None:

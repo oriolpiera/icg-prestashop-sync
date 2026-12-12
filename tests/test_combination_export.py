@@ -616,6 +616,30 @@ class TestCombinationExport:
         combination.refresh_from_db()
         assert combination.sync_required is False
 
+    def test_export_placeholder_combination_saves_repaired_id_from_stale_mapping(self):
+        product = _make_product()
+        _make_product_prestashop_id(product, 22)
+
+        AttributeGroup.objects.create(icg_type="size", name="Size", prestashop_id=50, product=None)
+
+        combination = _make_combination(product=product, icg_size="***", icg_color="***")
+        # Stale mapping pointing to a combination owned by another product.
+        combination.prestashop_id = 38462
+        combination.save(update_fields=["prestashop_id"])
+
+        client = _make_mock_client()
+        client.find_attribute_value_id.return_value = 300
+        # The client repairs the mapping and returns the replacement combination id.
+        client.upsert_combination.return_value = 164332
+
+        result = export_combination(combination.pk, client=client)
+
+        assert result == {"combination_id": combination.pk, "prestashop_combination_id": 164332}
+        combination.refresh_from_db()
+        assert combination.prestashop_id == 164332
+        assert combination.sync_required is False
+        assert combination.last_sync_error == ""
+
     def test_export_creates_asterisk_size_combination_when_both_axes_are_placeholders(
         self,
     ):

@@ -977,8 +977,10 @@ def export_combination(
                 prestashop_id=prestashop_combination_id,
                 price=combination_price,
             )
-            if not combination.prestashop_id:
-                combination.prestashop_id = prestashop_combination_id
+            # Always persist the returned id: on stale mappings upsert_combination
+            # relinks or creates a replacement combination, and keeping the old
+            # foreign prestashop_id would make later stock exports target it.
+            combination.prestashop_id = prestashop_combination_id
             combination.sync_required = False
             combination.last_sync_error = ""
             combination.last_synced_at = timezone.now().astimezone(UTC)
