@@ -105,7 +105,7 @@ def _persist_product_row(row) -> tuple[str | None, datetime, str | None]:
                 "name": name,
                 "manufacturer": manufacturer,
                 "visible_web": visible_web,
-                "discontinued": discontinued,
+                "discontinued": False,
                 "last_icg_modified_date": modified_at,
                 "sync_required": True,
             },
@@ -129,18 +129,9 @@ def _persist_product_row(row) -> tuple[str | None, datetime, str | None]:
                 product.visible_web = visible_web
                 prod_changed = True
                 product_update_fields.append("visible_web")
-            if product.discontinued != discontinued:
-                product.discontinued = discontinued
-                prod_changed = True
-                product_update_fields.append("discontinued")
             if product.last_icg_modified_date != modified_at:
                 product.last_icg_modified_date = modified_at
                 product_update_fields.append("last_icg_modified_date")
-            if prod_changed:
-                product.sync_required = True
-                product_update_fields.append("sync_required")
-            if product_update_fields:
-                product.save(update_fields=[*product_update_fields, "updated_at"])
 
         combination, comb_created = Combination.objects.get_or_create(
             product=product,
@@ -172,6 +163,19 @@ def _persist_product_row(row) -> tuple[str | None, datetime, str | None]:
                 combination_update_fields.append("sync_required")
             if combination_update_fields:
                 combination.save(update_fields=[*combination_update_fields, "updated_at"])
+
+        # ICG marks DESCATALOGADO per combination row. The product is only
+        # discontinued when none of its combinations remain active.
+        product_discontinued = not Combination.objects.filter(product=product, active=True).exists()
+        if product.discontinued != product_discontinued:
+            product.discontinued = product_discontinued
+            prod_changed = True
+            product_update_fields.append("discontinued")
+        if prod_changed:
+            product.sync_required = True
+            product_update_fields.append("sync_required")
+        if product_update_fields:
+            product.save(update_fields=[*product_update_fields, "updated_at"])
 
         if prod_changed or comb_changed:
             SyncJob.objects.create(

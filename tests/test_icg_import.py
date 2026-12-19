@@ -140,12 +140,19 @@ def _make_manufacturer():
     return Manufacturer.objects.create(icg_code="14000", name="ARTECREATION")
 
 
-def _make_product(manufacturer, icg_id=1001, reference="REF001", name="Product One"):
+def _make_product(
+    manufacturer,
+    icg_id=1001,
+    reference="REF001",
+    name="Product One",
+    discontinued=False,
+):
     return Product.objects.create(
         icg_id=icg_id,
         reference=reference,
         name=name,
         manufacturer=manufacturer,
+        discontinued=discontinued,
     )
 
 
@@ -257,6 +264,102 @@ class TestProductImport:
 
         comb = Combination.objects.get(product__icg_id=1002)
         assert comb.active is False
+
+    def test_mixed_discontinued_rows_do_not_mark_product_discontinued(self):
+        rows = [
+            _FakeRow(
+                1003,
+                "REF003",
+                "20ML",
+                "RED",
+                "1234567890130",
+                "",
+                "Product Three",
+                1,
+                21,
+                93,
+                "TALENS",
+                datetime(2026, 3, 1, 10, 0, 0),
+                "T",
+                14000,
+                "ARTECREATION",
+                "F",
+            ),
+            _FakeRow(
+                1003,
+                "REF003",
+                "5ML",
+                "RED",
+                "1234567890131",
+                "",
+                "Product Three",
+                1,
+                21,
+                93,
+                "TALENS",
+                datetime(2026, 3, 1, 10, 0, 0),
+                "T",
+                14000,
+                "ARTECREATION",
+                "T",
+            ),
+        ]
+
+        with patch("apps.icg.importer.ICGCatalogReader") as mock_reader_factory:
+            instance = mock_reader_factory.return_value
+            instance.fetch_products_after.return_value = (rows, False)
+            import_products()
+
+        product = Product.objects.get(icg_id=1003)
+        assert product.discontinued is False
+        assert (
+            Combination.objects.get(product=product, icg_size="20ML", icg_color="RED").active
+            is True
+        )
+        assert (
+            Combination.objects.get(product=product, icg_size="5ML", icg_color="RED").active
+            is False
+        )
+
+    def test_refresh_active_combination_clears_product_discontinued(self):
+        man = _make_manufacturer()
+        product = _make_product(man, discontinued=True)
+        combination = Combination.objects.create(
+            product=product,
+            icg_size="M",
+            icg_color="RED",
+            ean13="old-ean",
+            active=False,
+        )
+        updated_row = _FakeRow(
+            1001,
+            "REF001",
+            "M",
+            "RED",
+            "9999999999999",
+            "",
+            "Product One",
+            1,
+            21,
+            93,
+            "TALENS",
+            datetime(2026, 1, 15, 10, 0, 0),
+            "T",
+            14000,
+            "ARTECREATION",
+            "F",
+        )
+
+        with patch("apps.icg.importer.ICGCatalogReader") as mock_reader_factory:
+            instance = mock_reader_factory.return_value
+            instance.fetch_combination_rows.return_value = [updated_row]
+            result = refresh_combination_from_icg(combination.pk)
+
+        assert result["status"] == "updated"
+        combination.refresh_from_db()
+        product.refresh_from_db()
+        assert combination.active is True
+        assert product.discontinued is False
 
     def test_sync_required_flag_on_new_records(self):
         with patch("apps.icg.importer.ICGCatalogReader") as mock_reader_factory:
