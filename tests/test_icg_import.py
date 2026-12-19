@@ -3,6 +3,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
+from django.db.models.query import QuerySet
 from django.utils import timezone
 
 from apps.catalog.models import Combination, Manufacturer, Price, Product, Stock
@@ -320,6 +321,26 @@ class TestProductImport:
             Combination.objects.get(product=product, icg_size="5ML", icg_color="RED").active
             is False
         )
+
+    def test_import_locks_existing_product_before_recomputing_discontinued(self):
+        man = _make_manufacturer()
+        product = _make_product(man)
+        Combination.objects.create(product=product, icg_size="M", icg_color="RED")
+        locked_models = []
+        original_select_for_update = QuerySet.select_for_update
+
+        def record_select_for_update(queryset, *args, **kwargs):
+            locked_models.append(queryset.model)
+            return original_select_for_update(queryset, *args, **kwargs)
+
+        with patch.object(QuerySet, "select_for_update", record_select_for_update):
+            with patch("apps.icg.importer.ICGCatalogReader") as mock_reader_factory:
+                instance = mock_reader_factory.return_value
+                instance.fetch_products_after.return_value = (PRODUCT_ROWS, False)
+                import_products()
+
+        assert locked_models
+        assert all(model is Product for model in locked_models)
 
     def test_refresh_active_combination_clears_product_discontinued(self):
         man = _make_manufacturer()

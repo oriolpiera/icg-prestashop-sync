@@ -110,6 +110,10 @@ def _persist_product_row(row) -> tuple[str | None, datetime, str | None]:
                 "sync_required": True,
             },
         )
+        if not created:
+            # Serialize concurrent imports/refreshes for the same product so
+            # the discontinued flag is recomputed from the latest combinations.
+            product = Product.objects.select_for_update().get(pk=product.pk)
         prod_changed = created
         product_update_fields: list[str] = []
         if not created:
