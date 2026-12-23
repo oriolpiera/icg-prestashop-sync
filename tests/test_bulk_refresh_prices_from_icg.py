@@ -44,6 +44,33 @@ class TestBulkRefreshPricesFromICGCommand:
         assert price.sync_required is False
         assert "0 updated" in out.getvalue()
 
+    def test_float_precision_artifacts_are_normalized(self):
+        product = Product.objects.create(icg_id=1001, reference="0300393", name="Product")
+        combination = Combination.objects.create(
+            product=product,
+            icg_size="***",
+            icg_color="Y367",
+        )
+        price = Price.objects.create(
+            combination=combination,
+            amount_ex_vat=Decimal("1.64"),
+            vat_rate=Decimal("21.00"),
+            sync_required=False,
+        )
+        rows = [_fake_price_row(1001, "***", "Y367", 21.0, 1.6400000000000001)]
+
+        with patch(
+            "apps.icg.management.commands.bulk_refresh_prices_from_icg.ICGCatalogReader"
+        ) as reader_cls:
+            reader_cls.return_value.fetch_all_price_rows.return_value = rows
+            out = StringIO()
+            call_command("bulk_refresh_prices_from_icg", stdout=out)
+
+        price.refresh_from_db()
+        assert price.amount_ex_vat == Decimal("1.64")
+        assert price.sync_required is False
+        assert "0 updated" in out.getvalue()
+
     def test_updates_changed_price_and_can_filter_by_product_reference(self):
         target_product = Product.objects.create(
             icg_id=9199,
