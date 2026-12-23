@@ -1,4 +1,5 @@
 import logging
+from decimal import Decimal
 
 from django.core.management.base import BaseCommand
 
@@ -17,9 +18,22 @@ class Command(BaseCommand):
             action="store_true",
             help="Show what would be updated without making changes",
         )
+        parser.add_argument(
+            "--product-reference",
+            action="append",
+            dest="product_references",
+            default=[],
+            help=(
+                "Only refresh prices for this product reference "
+                "(repeatable, e.g. --product-reference 0300393)"
+            ),
+        )
 
     def handle(self, *args, **options):
         dry_run = options["dry_run"]
+        product_references = [
+            reference.strip() for reference in options["product_references"] if reference.strip()
+        ]
 
         self.stdout.write("Building combination lookup...")
 
@@ -28,6 +42,8 @@ class Command(BaseCommand):
             active=True,
             product__discontinued=False,
         ).select_related("product", "price")
+        if product_references:
+            combos = combos.filter(product__reference__in=product_references)
 
         combo_map = {}
         visible_icg_ids = set()
@@ -77,8 +93,8 @@ class Command(BaseCommand):
                 skipped += 1
                 continue
 
-            new_vat = row[3]
-            new_amount = row[4]
+            new_vat = Decimal(str(row[3]))
+            new_amount = Decimal(str(row[4]))
 
             if dry_run:
                 old_amount = price_obj.amount_ex_vat
