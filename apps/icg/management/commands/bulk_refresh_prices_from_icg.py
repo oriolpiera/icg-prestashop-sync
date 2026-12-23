@@ -109,8 +109,8 @@ class Command(BaseCommand):
                 skipped += 1
                 continue
 
-            new_vat = Decimal(str(row[3]))
-            new_amount = Decimal(str(row[4]))
+            new_vat = Decimal(str(row[3])).quantize(Decimal("0.01"))
+            new_amount = Decimal(str(row[4])).quantize(Decimal("0.01"))
 
             if dry_run:
                 old_amount = price_obj.amount_ex_vat
