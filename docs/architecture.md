@@ -141,6 +141,20 @@ Django admin is for visibility and controlled retries, not for product editing.
 The legacy project relied on queries like "changes in the last hour".
 This project must persist explicit sync cursors to avoid missed or duplicated updates.
 
+### Mapping changes require backfill
+
+Incremental imports only read ICG rows whose `Fecha_modificado` is newer than the stored cursor.
+`Fecha_modificado` reflects the last real change in ICG, not a change in how the sync maps
+columns. Therefore, when the mapping of an ICG column into a local model changes, existing
+local rows keep their old imported values until they are explicitly backfilled and re-exported
+to Prestashop.
+
+Any mapping change must include a backfill of existing rows plus a re-sync of the affected
+entities. For prices, use `python manage.py bulk_refresh_prices_from_icg --dry-run` followed by
+the real refresh (with `--include-all` when inactive/hidden combinations must also be repaired),
+then re-export the rows marked `sync_required`. Do not assume that deploying the new mapping is
+enough to correct historical data.
+
 ### Idempotency
 
 Retrying the same product twice must be safe.
