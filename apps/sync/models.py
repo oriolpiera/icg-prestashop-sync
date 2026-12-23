@@ -73,6 +73,12 @@ class SyncJob(TimeStampedModel):
 
     class Meta:
         ordering = ["status", "available_at", "created_at"]
+        indexes = [
+            models.Index(
+                fields=["job_type", "entity_type", "entity_key", "status", "started_at"],
+                name="syncjob_open_lookup_idx",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.job_type} [{self.entity_type}:{self.entity_key}]"
