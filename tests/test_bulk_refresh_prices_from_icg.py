@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pytest
 from django.core.management import call_command
+from django.core.management.base import CommandError
 
 from apps.catalog.models import Combination, Price, Product
 
@@ -103,4 +104,74 @@ class TestBulkRefreshPricesFromICGCommand:
         assert target_price.sync_required is True
         assert other_price.amount_ex_vat == Decimal("2.00")
         assert other_price.sync_required is False
+        assert "1 updated" in out.getvalue()
+
+    def test_blank_product_reference_is_rejected(self):
+        product = Product.objects.create(icg_id=1001, reference="0300393", name="Product")
+        combination = Combination.objects.create(
+            product=product,
+            icg_size="***",
+            icg_color="Y367",
+        )
+        price = Price.objects.create(
+            combination=combination,
+            amount_ex_vat=Decimal("2.14"),
+            vat_rate=Decimal("21.00"),
+            sync_required=False,
+        )
+
+        with (
+            patch(
+                "apps.icg.management.commands.bulk_refresh_prices_from_icg.ICGCatalogReader"
+            ) as reader_cls,
+            pytest.raises(CommandError, match="Product reference cannot be blank"),
+        ):
+            call_command(
+                "bulk_refresh_prices_from_icg",
+                "--product-reference",
+                "  ",
+                stdout=StringIO(),
+            )
+
+        reader_cls.assert_not_called()
+        price.refresh_from_db()
+        assert price.amount_ex_vat == Decimal("2.14")
+        assert price.sync_required is False
+
+    def test_include_all_updates_inactive_combination_of_hidden_product(self):
+        product = Product.objects.create(
+            icg_id=1001,
+            reference="HIDDEN",
+            name="Hidden Product",
+            visible_web=False,
+        )
+        combination = Combination.objects.create(
+            product=product,
+            icg_size="***",
+            icg_color="Y367",
+            active=False,
+        )
+        price = Price.objects.create(
+            combination=combination,
+            amount_ex_vat=Decimal("2.14"),
+            vat_rate=Decimal("21.00"),
+            sync_required=False,
+        )
+        rows = [_fake_price_row(1001, "***", "Y367", 21.0, 3.29)]
+
+        with patch(
+            "apps.icg.management.commands.bulk_refresh_prices_from_icg.ICGCatalogReader"
+        ) as reader_cls:
+            reader_cls.return_value.fetch_all_price_rows.return_value = rows
+            call_command("bulk_refresh_prices_from_icg", stdout=StringIO())
+            price.refresh_from_db()
+            assert price.amount_ex_vat == Decimal("2.14")
+            assert price.sync_required is False
+
+            out = StringIO()
+            call_command("bulk_refresh_prices_from_icg", "--include-all", stdout=out)
+
+        price.refresh_from_db()
+        assert price.amount_ex_vat == Decimal("3.29")
+        assert price.sync_required is True
         assert "1 updated" in out.getvalue()
