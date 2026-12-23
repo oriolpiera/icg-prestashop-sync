@@ -1,7 +1,7 @@
 import logging
 from decimal import Decimal
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from apps.catalog.models import Combination
 from apps.icg.services import ICGCatalogReader
@@ -28,32 +28,48 @@ class Command(BaseCommand):
                 "(repeatable, e.g. --product-reference 0300393)"
             ),
         )
+        parser.add_argument(
+            "--include-all",
+            action="store_true",
+            help=(
+                "Include inactive combinations and hidden/discontinued products. "
+                "Default scope is visible_web products with active combinations."
+            ),
+        )
 
     def handle(self, *args, **options):
         dry_run = options["dry_run"]
-        product_references = [
-            reference.strip() for reference in options["product_references"] if reference.strip()
-        ]
+        raw_references = options["product_references"]
+        if any(not reference.strip() for reference in raw_references):
+            raise CommandError(
+                "Product reference cannot be blank. "
+                "Omit --product-reference to refresh all products."
+            )
+        product_references = [reference.strip() for reference in raw_references]
 
         self.stdout.write("Building combination lookup...")
 
-        combos = Combination.objects.filter(
-            product__visible_web=True,
-            active=True,
-            product__discontinued=False,
-        ).select_related("product", "price")
+        if options["include_all"]:
+            combos = Combination.objects.all()
+        else:
+            combos = Combination.objects.filter(
+                product__visible_web=True,
+                active=True,
+                product__discontinued=False,
+            )
+        combos = combos.select_related("product", "price")
         if product_references:
             combos = combos.filter(product__reference__in=product_references)
 
         combo_map = {}
-        visible_icg_ids = set()
+        tracked_icg_ids = set()
         for combo in combos:
             key = (combo.product.icg_id, combo.icg_size, combo.icg_color)
             combo_map[key] = combo
-            visible_icg_ids.add(combo.product.icg_id)
+            tracked_icg_ids.add(combo.product.icg_id)
 
         self.stdout.write(
-            f"Tracking {len(combo_map)} combinations across {len(visible_icg_ids)} ICG products"
+            f"Tracking {len(combo_map)} combinations across {len(tracked_icg_ids)} ICG products"
         )
 
         self.stdout.write("Fetching ALL prices from ICG (this may take a minute)...")
@@ -76,7 +92,7 @@ class Command(BaseCommand):
             total += 1
             icg_id = int(row[0])
 
-            if icg_id not in visible_icg_ids:
+            if icg_id not in tracked_icg_ids:
                 continue
 
             size = str(row[1]).strip()
