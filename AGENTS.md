@@ -38,6 +38,7 @@ Do not blur these responsibilities just to move faster.
 4. Keep pull requests focused and easy to review.
 5. Never commit secrets, `.env`, local database files, or machine-specific state.
 6. Treat `celerybeat-schedule`, Redis dump files, and similar runtime artifacts as disposable local state.
+7. Any change to the mapping of ICG view columns into local models requires an explicit backfill and re-sync; deploying the mapping change alone does not update existing rows because incremental cursors do not replay old `Fecha_modificado` values. See `docs/icg-view-schemas.md` and `docs/architecture.md`.
 
 ## Local development commands
 

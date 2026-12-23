@@ -124,3 +124,27 @@ Codarticulo;Talla;Color;Codalmacen;Nombre_alm;Stock_real;Stock_Aservir;Stock_dis
 - The `***` value in Talla/Color means "no value" (default combination).
 - `Dto_porc` (discount %) is an integer in ICG (e.g. `30` = 30%).
 - `amount_ex_vat` in the importer maps to `Pbruto_s_iva` (gross price excl. VAT), which is the correct base price before discount. The discount is applied separately by Prestashop via `specific_price`.
+
+### Mapping changes require a backfill
+
+`Fecha_modificado` is ICG's last real modification timestamp for the row; it does not change
+when the sync's column mapping changes. Because the incremental import only fetches rows with
+`Fecha_modificado` newer than its cursor, changing the importer mapping does not revisit
+existing rows.
+
+Real incident (2026-07-09): #151 changed `Price.amount_ex_vat` from `Pneto_s_iva` (already
+discounted) to `Pbruto_s_iva` (base price before discount) to avoid applying the discount
+twice. Existing `Price` rows kept the old `Pneto_s_iva` values because their
+`Fecha_modificado` stayed at the last real price edit (for example `2024-09-03`) while the
+price cursor was already much newer. The mismatch propagated to PrestaShop combinations.
+
+Whenever the mapping of an ICG view column changes, run an explicit backfill and re-sync:
+
+```bash
+python manage.py bulk_refresh_prices_from_icg --dry-run
+python manage.py bulk_refresh_prices_from_icg --include-all
+# Then export the rows marked sync_required (hourly export_prices or controlled retry).
+```
+
+Verify afterwards that local values match the ICG view and that PrestaShop received the
+affected combinations.
